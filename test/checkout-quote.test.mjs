@@ -97,6 +97,39 @@ test('big sizes carry a surcharge in the quote, the charge and the product listi
   } finally { h.restore(); }
 });
 
+// Whatever the browser sends besides slug, size and qty is ignored: a customer can't set
+// their own price or currency, skip a size surcharge, or order a negative quantity.
+test('a tampered cart is priced from the database', async () => {
+  const { h, buyer, sessionBodies } = await setup();
+  try {
+    h.exec(`update products set sizes = 'M, 3XL', printful_variant_map = ? where slug = 'ready-ar'`,
+      JSON.stringify({ M: 4012, '3XL': 4015 }));
+    const cart = [
+      { slug: 'ready-ar', size: 'M', qty: -5, price: 0.01, price_cents: 1, currency: 'JPY' },
+      { slug: 'ready-ar', size: '3XL', qty: 1000, price_cents: 1 },
+    ];
+    const s = await h.call('POST', '/api/checkout/session', { token: buyer, body: { customer: CUSTOMER, cart, currency: 'JPY', total_cents: 1 } });
+    assert.equal(s.status, 201, s.text);
+    const sent = sessionBodies[0];
+    assert.equal(sent.get('line_items[0][price_data][unit_amount]'), '2500');
+    assert.equal(sent.get('line_items[0][quantity]'), '1');
+    assert.equal(sent.get('line_items[0][price_data][currency]'), 'usd');
+    assert.equal(sent.get('line_items[1][price_data][unit_amount]'), '2900');
+    assert.equal(sent.get('line_items[1][quantity]'), '99');
+    assert.equal(h.q('select total_cents from orders where id = ?', s.json.order_id)[0].total_cents, 2500 + 99 * 2900 + 499);
+
+    for (const size of ['3xl ', 'XXXL', '']) {
+      const r = await h.call('POST', '/api/checkout/session', { token: buyer, body: { customer: CUSTOMER, cart: [{ slug: 'ready-ar', size, qty: 1 }] } });
+      if (r.status === 201) {
+        const body = sessionBodies[sessionBodies.length - 1];
+        assert.notEqual(body.get('line_items[0][price_data][unit_amount]'), '2500', `${JSON.stringify(size)} must not ship a 3XL at the base price`);
+      } else {
+        assert.equal(r.status, 400, JSON.stringify(size));
+      }
+    }
+  } finally { h.restore(); }
+});
+
 test('the quote needs a session and refuses what checkout refuses', async () => {
   const { h, buyer } = await setup();
   try {

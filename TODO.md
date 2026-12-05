@@ -553,3 +553,8 @@ Test shirt for nico@wearenot.co made without checkout (QR placement bypassed): c
 - [ ] Spam: add Cloudflare Turnstile to the form (and verify the token in the Worker) before going live — an open endpoint that emails us will be found by bots.
 - [ ] Optional: also store each message in D1 (`contact_messages`) with an admin list in the dashboard, so nothing is lost if an email bounces.
 - [ ] Set `CONTACT_TO` on `mindar-worker` and send a test message.
+
+### Payments taken back after shipping
+
+- [ ] **Flag refunded and disputed orders (P2).** _What:_ handle Stripe `charge.refunded` and `charge.dispute.created` in `apiStripeWebhook` (match the order by `stripe_payment_intent_id`), mark the order (e.g. `refunded` / `disputed`), show it in the dashboard's orders, and subscribe the Stripe webhook to both events. _Why:_ a refund made in Stripe, or a chargeback on a stolen card, leaves the order looking paid and Printful keeps printing and shipping it. _Context:_ found in the payment review of 2026-12-05; everything before payment is safe (signed webhook, amount check, prices from D1, delayed payments wait for `async_payment_succeeded`). Until this lands, cancel in Printful by hand after any refund, and check Stripe Radar is blocking high-risk payments.
+- [ ] **Close the Stripe payment page when a customer cancels an unpaid order (P3).** _What:_ `apiCancelOrder` expires the order's open Checkout Session, as resume-payment and admin self-fulfil already do. _Why:_ the page stays payable after cancelling, and paying it ships the cancelled order. No money is lost, but it is surprising.
