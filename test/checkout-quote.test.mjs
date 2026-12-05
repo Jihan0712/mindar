@@ -24,13 +24,32 @@ async function setup() {
   insert(3, 'ar-no-qr', { ar: true, map: MAP, art: ART });
   insert(4, 'no-printful', {});
   insert(5, 'no-art', { map: MAP });
+  const sessionBodies = [];
   h.onFetch((url, opts) => {
     if (url.endsWith('/shipping/rates')) return Response.json({ result: [{ id: 'STANDARD', name: 'Flat', rate: '4.99', currency: 'USD' }] });
-    if (url.endsWith('/checkout/sessions') && opts.method === 'POST') return Response.json({ id: 'cs_1', url: 'https://stripe.test/cs_1' });
+    if (url.endsWith('/checkout/sessions') && opts.method === 'POST') {
+      sessionBodies.push(new URLSearchParams(opts.body));
+      return Response.json({ id: 'cs_1', url: 'https://stripe.test/cs_1' });
+    }
     return new Response('{}', { status: 404 });
   });
-  return { h, buyer };
+  return { h, buyer, sessionBodies };
 }
+
+// Stripe refuses shipping_options when Managed Payments is on, and new accounts turn it on by
+// default, so every session must opt out itself.
+test('checkout sessions opt out of Managed Payments and still charge shipping', async () => {
+  const { h, buyer, sessionBodies } = await setup();
+  try {
+    const body = { customer: CUSTOMER, cart: [{ slug: 'ready-ar', size: 'M', qty: 1 }] };
+    const s = await h.call('POST', '/api/checkout/session', { token: buyer, body });
+    assert.equal(s.status, 201, s.text);
+    assert.equal(sessionBodies.length, 1);
+    const sent = sessionBodies[0];
+    assert.equal(sent.get('managed_payments[enabled]'), 'false');
+    assert.equal(sent.get('shipping_options[0][shipping_rate_data][fixed_amount][amount]'), '499');
+  } finally { h.restore(); }
+});
 
 test('the quote is the total checkout charges, shipping included', async () => {
   const { h, buyer } = await setup();

@@ -2441,6 +2441,10 @@
       success_url: `${siteUrl}/ecommerce/order-confirmation.html?order_id=${encodeURIComponent(orderId)}&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${siteUrl}/ecommerce/checkout.html?cancelled=1`,
       'metadata[order_id]': orderId,
+      // Stripe accounts can default to Managed Payments, which refuses shipping_options. The
+      // shop charges Printful's shipping itself, so every session opts out explicitly instead
+      // of depending on the account's default.
+      managed_payments: { enabled: false },
       shipping_options: shipping && shipping.cents > 0 ? stripeShippingOption(shipping, currency) : undefined,
       line_items: items.map(it => ({
         quantity: it.qty,
