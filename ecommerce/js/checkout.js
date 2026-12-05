@@ -121,6 +121,8 @@
       if (!res.ok) { showQuote('Not available', '—'); if (data.error) setStatus(data.error, true); return; }
       showQuote(data.shipping_cents ? cents(data.shipping_cents, data.currency) : 'Free', cents(data.total_cents, data.currency));
       setStatus(DEFAULT_NOTE);
+      // Correct line prices saved before a price change (e.g. a big-size surcharge).
+      if (Cart.setPrices && Cart.setPrices(data.lines) && window.CartUI) CartUI.render();
     } catch (err) {
       if (seq === quoteSeq) showQuote('Could not calculate', '—');
     }

@@ -68,6 +68,35 @@ test('the quote is the total checkout charges, shipping included', async () => {
   } finally { h.restore(); }
 });
 
+// Printful charges more for big sizes, so they cost more: the surcharge is in the quote, the
+// charge and the price stored on the order line, and the shop is told about it.
+test('big sizes carry a surcharge in the quote, the charge and the product listing', async () => {
+  const { h, buyer, sessionBodies } = await setup();
+  try {
+    h.exec(`update products set sizes = 'M, 2XL, 3XL', printful_variant_map = ? where slug = 'ready-ar'`,
+      JSON.stringify({ M: 4012, '2XL': 4014, '3XL': 4015 }));
+    const cart = [{ slug: 'ready-ar', size: '3XL', qty: 2 }, { slug: 'ready-ar', size: '2XL', qty: 1 }, { slug: 'ready-ar', size: 'M', qty: 1 }];
+    const body = { customer: CUSTOMER, cart };
+    const q = await h.call('POST', '/api/checkout/quote', { token: buyer, body });
+    assert.equal(q.status, 200, q.text);
+    assert.equal(q.json.items_cents, 2 * (2500 + 400) + (2500 + 200) + 2500);
+    assert.deepEqual(q.json.lines.map(l => [l.size, l.price_cents]), [['3XL', 2900], ['2XL', 2700], ['M', 2500]]);
+
+    const s = await h.call('POST', '/api/checkout/session', { token: buyer, body });
+    assert.equal(s.status, 201, s.text);
+    const sent = sessionBodies[0];
+    assert.equal(sent.get('line_items[0][price_data][unit_amount]'), '2900');
+    assert.equal(sent.get('line_items[1][price_data][unit_amount]'), '2700');
+    assert.equal(sent.get('line_items[2][price_data][unit_amount]'), '2500');
+    const lines = JSON.parse(h.q('select items_json from orders where id = ?', s.json.order_id)[0].items_json);
+    assert.deepEqual(lines.map(l => l.price_cents), [2900, 2700, 2500]);
+
+    const listed = (await h.call('GET', '/api/products')).json.items.find(p => p.slug === 'ready-ar');
+    assert.equal(listed.price_cents, 2500);
+    assert.deepEqual(listed.size_surcharges, { '2XL': 200, '3XL': 400 });
+  } finally { h.restore(); }
+});
+
 test('the quote needs a session and refuses what checkout refuses', async () => {
   const { h, buyer } = await setup();
   try {

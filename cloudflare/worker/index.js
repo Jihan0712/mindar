@@ -2149,6 +2149,27 @@
   // Re-resolves one cart line {slug, size, qty} against D1 — the only trusted source for
   // price, design file, and Printful catalog variant. Never trust client-supplied price/
   // image/variant values; the client only ever gets to say *which* product+size+qty.
+  // Printful charges more for big sizes (a Bella+Canvas 3001 costs $1.50 more in 2XL and
+  // $3.00 more in 3XL), and Stripe's fee grows with the price, so one price for every size
+  // sold those at a loss. These are added to the product's price for that size, everywhere
+  // a price is charged or shown.
+  const SIZE_SURCHARGE_CENTS = { '2XL': 200, '3XL': 400, '4XL': 600, '5XL': 800 };
+
+  function sizeSurchargeCents(size) {
+    const key = String(size || '').trim().toUpperCase();
+    return SIZE_SURCHARGE_CENTS[key] || 0;
+  }
+
+  // The surcharges for the sizes a product is sold in, e.g. { "2XL": 200, "3XL": 400 }.
+  function productSizeSurcharges(sizes) {
+    const out = {};
+    for (const s of String(sizes || '').split(',').map(x => x.trim()).filter(Boolean)) {
+      const c = sizeSurchargeCents(s);
+      if (c) out[s] = c;
+    }
+    return out;
+  }
+
   async function resolveOrderItemFromD1(raw, request) {
     const o = raw && typeof raw === 'object' ? raw : {};
     const slug = String(o.slug || '').trim();
@@ -2197,7 +2218,7 @@
       size: size || null,
       name: row.title + (size ? ` (${size})` : ''),
       qty,
-      price_cents: Math.max(0, Number(row.price_cents) || 0),
+      price_cents: Math.max(0, Number(row.price_cents) || 0) + sizeSurchargeCents(size),
       currency: row.currency || 'USD',
       image_url: imageUrl || null,
       design_images: normalizedDesignImages,
@@ -2749,6 +2770,9 @@
       min_days: priced.shipping.minDays,
       max_days: priced.shipping.maxDays,
       total_cents: priced.totalCents,
+      // Each line's unit price as charged (size surcharge included), so the page can correct
+      // a bag saved before a price changed.
+      lines: priced.resolvedItems.map(it => ({ slug: it.slug, size: it.size, price_cents: it.price_cents })),
     }, 200, request);
   }
 
@@ -3435,6 +3459,7 @@
       sizes: r.sizes || null,
       description: r.description,
       price_cents: r.price_cents,
+      size_surcharges: productSizeSurcharges(r.sizes),
       currency: r.currency,
       image_url: firstUrl || (r.has_image_data ? `/api/product-image?id=${encodeURIComponent(r.id)}&i=0` : null),
       image_urls: imageUrls,

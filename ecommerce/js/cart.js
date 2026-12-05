@@ -53,6 +53,22 @@
     clear() { save([]); },
     count() { return load().reduce((a,c)=>a+c.qty,0); },
     total() { return load().reduce((a,c)=>a+c.qty*c.price,0); },
+    /* Takes the unit prices checkout will charge ({slug, size, price_cents} from the quote) so a
+       bag saved before a price change shows what is charged. Returns true if anything changed. */
+    setPrices(lines) {
+      if (!Array.isArray(lines) || !lines.length) return false;
+      let changed = false;
+      const next = load().map(x => {
+        const line = x.slug && lines.find(l => l.slug === x.slug && (l.size || null) === (x.size || null));
+        if (!line || !Number.isFinite(Number(line.price_cents))) return x;
+        const price = Number(line.price_cents) / 100;
+        if (price === x.price) return x;
+        changed = true;
+        return { ...x, price };
+      });
+      if (changed) save(next);
+      return changed;
+    },
     currency,
   };
 
