@@ -96,7 +96,7 @@ async function setup(qr) {
     return new Response('{}', { status: 404 });
   });
   const pay = async () => {
-    const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_1', amount_total: 1900, metadata: { order_id: 'ord_1' } } } });
+    const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_1', payment_status: 'paid', amount_total: 1900, metadata: { order_id: 'ord_1' } } } });
     const t = Math.floor(Date.now() / 1000);
     const sig = createHmac('sha256', secret).update(`${t}.${body}`).digest('hex');
     return h.callRaw('POST', '/api/webhooks/stripe', body, { 'Stripe-Signature': `t=${t},v1=${sig}` });

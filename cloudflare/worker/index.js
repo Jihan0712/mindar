@@ -2894,15 +2894,35 @@
     try { event = JSON.parse(rawBody); } catch { return new Response('Bad payload', { status: 400 }); }
 
     try {
-      if (event.type === 'checkout.session.completed') {
-        const session = event.data && event.data.object;
-        const orderId = session && session.metadata && session.metadata.order_id;
+      const session = event.data && event.data.object;
+      const orderId = session && session.metadata && session.metadata.order_id;
+      // "completed" means the customer finished checkout, not that the money is in: with a
+      // delayed payment method (bank debit and the like) payment_status is still 'unpaid' and
+      // Stripe follows up with async_payment_succeeded or async_payment_failed. Only a
+      // session Stripe reports as paid is fulfilled.
+      const moneyIn = (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded')
+        && session && session.payment_status === 'paid';
+      if (event.type === 'checkout.session.completed' && !moneyIn) {
+        if (orderId) {
+          await dbRun(
+            `update orders set status = ? where id = ? and (payment_status is null or payment_status != 'paid')`,
+            'payment_processing', orderId
+          );
+        }
+      } else if (event.type === 'checkout.session.async_payment_failed') {
+        if (orderId) {
+          await dbRun(
+            `update orders set status = ? where id = ? and (payment_status is null or payment_status != 'paid')`,
+            'payment_failed', orderId
+          );
+        }
+      } else if (moneyIn) {
         if (orderId) {
           const order = await dbGet('select id, payment_status, total_cents from orders where id = ?', orderId);
           if (!order) {
             console.error('[stripe] Webhook for unknown order', orderId);
           } else if (order.payment_status !== 'paid') {
-            const amountOk = session.amount_total == null || Number(session.amount_total) === Number(order.total_cents);
+            const amountOk = session.amount_total != null && Number(session.amount_total) === Number(order.total_cents);
             if (!amountOk) {
               console.error('[stripe] Order', orderId, 'amount mismatch: session', session.amount_total, 'vs order', order.total_cents);
             } else {
@@ -2925,8 +2945,6 @@
           }
         }
       } else if (event.type === 'checkout.session.expired') {
-        const session = event.data && event.data.object;
-        const orderId = session && session.metadata && session.metadata.order_id;
         // An order marked paid another way (admin self-fulfil expires its session) keeps
         // its status.
         if (orderId) {
